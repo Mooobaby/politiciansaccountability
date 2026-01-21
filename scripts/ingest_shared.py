@@ -1,6 +1,15 @@
 import os
 import requests
 import fitz  # pymupdf
+import re
+import uuid
+try:
+    import pytesseract
+    from PIL import Image
+except ImportError:
+    pytesseract = None
+    Image = None
+
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 from sentence_transformers import SentenceTransformer
@@ -50,6 +59,24 @@ def download_file(url, target_dir, filename):
         print(f"Failed to download {url}: {e}")
         return None
 
+def process_file(file_path, model, client, year_extractor_func):
+    """
+    Universal dispatcher.
+    """
+    filename = os.path.basename(file_path)
+    ext = os.path.splitext(filename)[1].lower()
+    
+    if ext == '.pdf':
+        process_pdf(file_path, filename, model, client, year_extractor_func)
+    elif ext in ['.html', '.txt', '.md', '.htm']:
+        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+            text = f.read()
+        process_text(text, filename, model, client, year_extractor_func)
+    elif ext in ['.png', '.jpg', '.jpeg', '.tiff', '.bmp']:
+        process_image(file_path, filename, model, client, year_extractor_func)
+    else:
+        print(f"Unsupported file type: {ext} for {filename}")
+
 def process_pdf(pdf_path, filename, model, client, year_extractor_func):
     """
     Extracts text, chunks it, generates embeddings, and uploads to Qdrant.
@@ -58,38 +85,26 @@ def process_pdf(pdf_path, filename, model, client, year_extractor_func):
     doc = fitz.open(pdf_path)
     points = []
     
-    print(f"Processing {filename}...")
+    print(f"Processing PDF {filename}...")
     
     for page_num, page in enumerate(doc):
         text = page.get_text()
+        
+        # If text is empty, try OCR (if tesseract available)
+        if not text.strip() and pytesseract:
+            try:
+                # Convert PDF page to image (pixmap)
+                pix = page.get_pixmap()
+                img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                text = pytesseract.image_to_string(img)
+                print(f"  OCR used for page {page_num+1}")
+            except Exception as e:
+                print(f"  OCR failed for page {page_num+1}: {e}")
+
         if not text.strip():
             continue
             
-        # Basic chunking: Page level for now. 
-        # Ideally: Split by paragraphs, keeping page context.
-        # This fits the "Chunk by logical paragraph" req but simplifying for speed first.
-        # We will split by double newline to approximate paragraphs.
-        
-        paragraphs = text.split('\n\n')
-        
-        current_chunk = ""
-        
-        for para in paragraphs:
-            para = para.strip()
-            if not para:
-                continue
-                
-            # If adding this para exceeds limit, save chunk and start new
-            if len(current_chunk) + len(para) > 1000:
-                if current_chunk:
-                    _add_point(points, current_chunk, filename, page_num + 1, year_extractor_func, model)
-                current_chunk = para
-            else:
-                current_chunk += "\n" + para
-        
-        # Add remaining
-        if current_chunk:
-            _add_point(points, current_chunk, filename, page_num + 1, year_extractor_func, model)
+        _chunk_and_add(points, text, filename, page_num + 1, year_extractor_func, model)
 
     if points:
         client.upsert(
@@ -100,19 +115,38 @@ def process_pdf(pdf_path, filename, model, client, year_extractor_func):
 
 def process_text(raw_text, filename, model, client, year_extractor_func):
     """
-    Ingests raw text directly, chunking it similarly to the PDF processor.
-    Since there are no physical pages, we will treat chunks as 'segments' or 
-    keep page=1 for all, or simulate pages based on length.
-    For this implementation, we will treat the whole text as Page 1 but 
-    chunk it into manageable semantic blocks.
+    Ingests raw text directly.
     """
     points = []
     print(f"Processing text for {filename}...")
-    
-    # Split by double newline to approximate paragraphs
-    paragraphs = raw_text.split('\n\n')
+    _chunk_and_add(points, raw_text, filename, 1, year_extractor_func, model)
+
+    if points:
+        client.upsert(
+            collection_name=COLLECTION_NAME,
+            points=points
+        )
+        print(f"Upserted {len(points)} chunks for {filename}")
+
+def process_image(image_path, filename, model, client, year_extractor_func):
+    if not pytesseract:
+        print(f"Skipping {filename}: Tesseract/Pillow not installed.")
+        return
+
+    print(f"Processing Image {filename}...")
+    try:
+        text = pytesseract.image_to_string(Image.open(image_path))
+        if text.strip():
+            process_text(text, filename, model, client, year_extractor_func)
+        else:
+            print(f"No text found in {filename}")
+    except Exception as e:
+        print(f"Error processing image {filename}: {e}")
+
+def _chunk_and_add(points, text, filename, page_num, year_func, model):
+    # Basic chunking: Split by paragraphs
+    paragraphs = text.split('\n\n')
     current_chunk = ""
-    chunk_index = 1 # Use this as a pseudo-page number or segment ID
     
     for para in paragraphs:
         para = para.strip()
@@ -122,25 +156,16 @@ def process_text(raw_text, filename, model, client, year_extractor_func):
         # Limit chunk size ~1000 chars
         if len(current_chunk) + len(para) > 1000:
             if current_chunk:
-                _add_point(points, current_chunk, filename, chunk_index, year_extractor_func, model)
-                chunk_index += 1
+                _add_point(points, current_chunk, filename, page_num, year_func, model)
             current_chunk = para
         else:
             current_chunk += "\n" + para
     
     # Add remaining
     if current_chunk:
-        _add_point(points, current_chunk, filename, chunk_index, year_extractor_func, model)
-
-    if points:
-        client.upsert(
-            collection_name=COLLECTION_NAME,
-            points=points
-        )
-        print(f"Upserted {len(points)} chunks for {filename}")
+        _add_point(points, current_chunk, filename, page_num, year_func, model)
 
 def _add_point(points_list, text, filename, page_num, year_func, model):
-    import uuid
     year = year_func(filename, text)
     embedding = model.encode(text).tolist()
     
