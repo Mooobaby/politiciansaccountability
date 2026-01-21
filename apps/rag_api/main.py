@@ -1,19 +1,29 @@
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Optional, Any
 from qdrant_client import QdrantClient
+from qdrant_client.http import models as qmodels
 from sentence_transformers import SentenceTransformer
 import os
 import sqlite3
+from .analysis import analyze_meeting_html
 
 # Configuration
-QDRANT_PATH = os.path.join(os.path.dirname(__file__), "../../../qdrant/storage")
-DB_PATH = os.path.join(os.path.dirname(__file__), "../../../data/minutes.db")
+# Path relative to apps/rag_api/main.py
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+QDRANT_PATH = os.path.join(ROOT_DIR, "winkler_agent/qdrant/storage")
+DB_PATH = os.path.join(ROOT_DIR, "winkler_agent/data/minutes.db")
+RAW_FILES_PATH = os.path.join(ROOT_DIR, "winkler_agent/data/raw_pdfs")
 COLLECTION_NAME = "winkler_minutes"
 MODEL_NAME = "all-MiniLM-L6-v2"
 
 app = FastAPI(title="Winkler & Stanley Council Minutes RAG API")
+
+# Mount raw files
+os.makedirs(RAW_FILES_PATH, exist_ok=True)
+app.mount("/files", StaticFiles(directory=RAW_FILES_PATH), name="files")
 
 # CORS
 app.add_middleware(
@@ -36,6 +46,10 @@ except Exception as e:
 class SearchRequest(BaseModel):
     query: str
     limit: int = 5
+
+class ChatRequest(BaseModel):
+    query: str
+    meeting_id: str
 
 class SearchResult(BaseModel):
     text: str
@@ -85,7 +99,7 @@ def list_meetings(
         """
         # FTS syntax in sqlite: "keyword" or "keyword*"
         # We need to sanitize a bit.
-        safe_search = f'"{search}"' 
+        safe_search = f'"{search}"'
         try:
             # Try simple FTS
             c.execute(f"SELECT meeting_id FROM search_index WHERE search_index MATCH ?", (safe_search,))
@@ -138,9 +152,80 @@ def get_meeting(id: str):
         
     return dict(row)
 
-@app.post("/search", response_model=List[SearchResult])
-def search(request: SearchRequest):
+@app.get("/meetings/{id}/analysis")
+def analyze_meeting(id: str):
+    # Fetch file path/content
+    meeting = get_meeting(id)
+    filename = meeting['filename']
+    source = meeting['source']
+    
+    # Locate file
+    # Try source folder first
+    possible_paths = [
+        os.path.join(RAW_FILES_PATH, f"{source}_minutes", filename),
+        os.path.join(RAW_FILES_PATH, "winkler_minutes", filename),
+        os.path.join(RAW_FILES_PATH, "stanley_minutes", filename),
+        os.path.join(RAW_FILES_PATH, filename)
+    ]
+    
+    path = None
+    for p in possible_paths:
+        if os.path.exists(p):
+            path = p
+            break
+            
+    if not path:
+        # Fallback to DB text if file missing (less accurate for layout)
+        return analyze_meeting_html(meeting['text_content'])
+        
+    # Read file
+    try:
+        with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+            content = f.read()
+        return analyze_meeting_html(content)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/chat")
+def chat_with_meeting(request: ChatRequest):
+    """
+    Retrieves context for a specific meeting.
+    In a full system, this would call OpenAI/Gemini. 
+    Here, we return the RAG context for the frontend to display.
+    """
     if not client or not model:
+        raise HTTPException(status_code=500, detail="Search service not initialized")
+
+    # Fetch meeting filename to filter by source
+    meeting = get_meeting(request.meeting_id)
+    filename = meeting['filename']
+
+    vector = model.encode(request.query).tolist()
+    
+    # Filter by source filename
+    results_obj = client.query_points(
+        collection_name=COLLECTION_NAME,
+        query=vector,
+        limit=5,
+        query_filter=qmodels.Filter(
+            must=[
+                qmodels.FieldCondition(
+                    key="source",
+                    match=qmodels.MatchValue(value=filename)
+                )
+            ]
+        )
+    )
+    
+    results = results_obj.points
+    
+    return {
+        "answer": "Context found:",
+        "context": [h.payload.get("text") for h in results]
+    }
+
+@app.post("/search", response_model=List[SearchResult])
+def search(request: SearchRequest):    if not client or not model:
         raise HTTPException(status_code=500, detail="Search service not initialized")
 
     try:
@@ -148,11 +233,13 @@ def search(request: SearchRequest):
         vector = model.encode(request.query).tolist()
 
         # Search Qdrant
-        results = client.search(
+        # client.search seems missing in this environment, using query_points
+        results_obj = client.query_points(
             collection_name=COLLECTION_NAME,
-            query_vector=vector,
+            query=vector,
             limit=request.limit
         )
+        results = results_obj.points
 
         response = []
         for hit in results:

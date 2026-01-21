@@ -8,6 +8,9 @@ def setup_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     
+    # Reset tables to ensure schema is correct
+    c.execute('DROP TABLE IF EXISTS meetings')
+    
     # Main meetings table
     c.execute('''
         CREATE TABLE IF NOT EXISTS meetings (
@@ -17,8 +20,22 @@ def setup_db():
             date TEXT,         -- YYYY-MM-DD
             year INTEGER,
             filename TEXT,
+            text_content TEXT, -- Full text for display
             content_path TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
+    # Votes table
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS votes (
+            id TEXT PRIMARY KEY,
+            meeting_id TEXT,
+            resolution_id TEXT,
+            person_name TEXT,
+            vote_type TEXT,    -- 'MOVED', 'SECONDED', 'YES', 'NO', 'ABSENT', 'ABSTAIN'
+            topic TEXT,        -- Derived from resolution text
+            FOREIGN KEY(meeting_id) REFERENCES meetings(id)
         )
     ''')
     
