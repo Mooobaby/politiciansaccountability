@@ -1,6 +1,14 @@
 # TODO
 
-- [ ] **Verify Scraper**: Run `main.py` to ensure it works as expected.
-- [ ] **Data Backup Strategy**: Decide on how to backup the `data/` directory (e.g., to cloud storage or a separate backup drive) since it's excluded from git.
-- [ ] **Error Handling**: Review `main.py` for robustness (e.g., retry logic for downloads).
-- [ ] **Refactoring**: Consider splitting `main.py` into modules if it grows.
+## High Priority
+- [ ] **Fix API Launch:** Resolve `ModuleNotFoundError` for `winkler_agent.apps.rag_api` when running uvicorn.
+- [ ] **Universal Ingestion:** Implement `ingest_universal.py` or modify shared logic to handle PDF, HTML, Text, and Images (OCR) via a unified interface.
+- [ ] **Verify Citations:** Ensure Stanley HTML chunks have correct metadata (Date/Title) since they lack page numbers.
+
+## Frontend
+- [ ] Initialize Next.js 15 project in `apps/web`.
+- [ ] Create search UI with "Source" and "Date" filters.
+
+## Infrastructure
+- [ ] Create a consolidated `start_system.sh` script to run ingestion and API.
+- [ ] Setup log rotation for the agent.
