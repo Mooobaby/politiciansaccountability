@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Winkler & Stanley Council Minute RAG
 
-## Getting Started
+A local-first RAG application for searching and citing council meeting minutes.
 
-First, run the development server:
+## Components
+
+- **Frontend:** Next.js 15 (App Router, Tailwind CSS)
+- **API:** FastAPI + Qdrant + SQLite
+- **Ingestion:**
+  - `ingest_winkler.py`: Scrapes City of Winkler site (PDFs).
+  - `ingest_stanley.py`: Scrapes RM of Stanley AllNetMeetings (HTML).
+  - `ingest_universal.py`: Recursively ingests PDF, HTML, Text, and Images.
+- **Storage:** 
+  - Qdrant (Vectors)
+  - SQLite (Metadata + Full Text Search)
+
+## Data Coverage
+
+- **City of Winkler:** Minutes available from **January 11, 2011** to present. Earlier records are physical (Winkler Heritage Archives).
+- **RM of Stanley:** Online minutes available from **October 8, 2020** to present. Earlier records require contacting administration.
+
+## Setup & Run
+
+The easiest way to run the full stack:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd winkler_agent
+./setup_and_run.sh
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+This will:
+1.  Initialize the SQLite database.
+2.  Ingest data if missing.
+3.  Start the RAG API on port 8000.
+4.  Start the Next.js Frontend on port 3000.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Access the app at [http://localhost:3000](http://localhost:3000).
