@@ -26,16 +26,41 @@ API_PID=$!
 echo "API running with PID $API_PID"
 
 # 4. Start Frontend
+
 echo "[4/4] Starting Next.js Frontend (Port 3000)..."
+
 cd apps/web
+
 npm run dev &
+
 FRONTEND_PID=$!
 
+
+
+# 5. Start Automatic Granular Backup
+
+echo "[Bonus] Starting 20-minute Granular Backup..."
+
+cd ../..
+
+./scripts/auto_backup_granular.sh &
+
+BACKUP_PID=$!
+
+
+
 echo "System Running!"
+
 echo "-> Frontend: http://localhost:3000"
+
 echo "-> API:      http://localhost:8000"
+
 echo "Logs: api.log, ingestion_*.log"
+
 echo "Press Ctrl+C to stop everything."
 
-trap "kill $API_PID $FRONTEND_PID; exit" INT
+
+
+trap "kill $API_PID $FRONTEND_PID $BACKUP_PID; exit" INT
+
 wait

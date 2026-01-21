@@ -142,10 +142,12 @@ def main():
                     if not content_el:
                         content_el = page.query_selector("body")
                     
+                    html_content = content_el.inner_html()
                     text_content = content_el.inner_text()
                     
+                    # Save HTML for display
                     with open(local_path, "w", encoding="utf-8") as f:
-                        f.write(text_content)
+                        f.write(html_content)
                 except Exception as e:
                     print(f"Error processing {meeting['url']}: {e}")
                     continue

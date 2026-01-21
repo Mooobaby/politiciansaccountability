@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 
 type Meeting = {
   id: string;
@@ -24,6 +25,7 @@ export default function Home() {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [ragResults, setRagResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   // Initial fetch for browse mode
   useEffect(() => {
@@ -32,14 +34,17 @@ export default function Home() {
 
   const fetchMeetings = async (search = '') => {
     setLoading(true);
+    setError('');
     try {
       const url = new URL('http://localhost:8000/meetings');
       if (search) url.searchParams.append('search', search);
       
       const res = await fetch(url.toString());
+      if (!res.ok) throw new Error(`API Error: ${res.status}`);
       const data = await res.json();
       setMeetings(data);
     } catch (e) {
+      setError('Failed to load meetings. Ensure the API is running.');
       console.error(e);
     } finally {
       setLoading(false);
@@ -48,15 +53,18 @@ export default function Home() {
 
   const performSemanticSearch = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetch('http://localhost:8000/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: query, limit: 10 }),
       });
+      if (!res.ok) throw new Error(`API Error: ${res.status}`);
       const data = await res.json();
       setRagResults(data);
     } catch (e) {
+      setError('Search failed. The AI engine might be offline.');
       console.error(e);
     } finally {
       setLoading(false);
@@ -73,111 +81,113 @@ export default function Home() {
   };
 
   return (
-    <main className="min-h-screen bg-gray-50 p-8 font-sans">
-      <div className="max-w-5xl mx-auto">
-        <div className="flex justify-between items-end mb-8">
-          <div>
-            <h1 className="text-4xl font-bold text-gray-900 mb-2">Council Archives</h1>
-            <p className="text-gray-500">Search meetings from City of Winkler & RM of Stanley</p>
-          </div>
-          <a href="/stats" className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition shadow-sm mb-2">
-            View Accountability Stats &rarr;
-          </a>
+    <main className="min-h-screen bg-[#F8F9FA] font-sans text-gray-900 flex flex-col">
+      {/* Navigation */}
+      <nav className="sticky top-0 bg-white/80 backdrop-blur-md border-b border-gray-200 z-50 px-6 py-4 flex justify-between items-center">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold">A</div>
+          <span className="font-semibold text-lg tracking-tight">Accountability<span className="text-blue-600">.ai</span></span>
         </div>
+        <div className="flex gap-4 text-sm font-medium">
+          <button onClick={() => setMode('browse')} className={`${mode === 'browse' ? 'text-blue-600' : 'text-gray-500 hover:text-gray-900'}`}>Browse</button>
+          <button onClick={() => setMode('semantic')} className={`${mode === 'semantic' ? 'text-blue-600' : 'text-gray-500 hover:text-gray-900'}`}>Ask AI</button>
+          <Link href="/stats" className="text-gray-500 hover:text-gray-900">Stats</Link>
+        </div>
+      </nav>
 
-        {/* Search Bar */}
-        <form onSubmit={handleSearch} className="flex gap-2 mb-6">
+      {/* Hero / Search */}
+      <div className="max-w-4xl mx-auto w-full pt-16 pb-8 px-4 text-center">
+        <h1 className="text-4xl md:text-5xl font-bold mb-4 tracking-tight gemini-gradient-text pb-1">
+          {mode === 'browse' ? 'Search the Archives' : 'Ask anything.'}
+        </h1>
+        <p className="text-gray-500 mb-8 text-lg">
+          {mode === 'browse' 
+            ? 'Access thousands of council records from Winkler & Stanley.' 
+            : 'Powered by RAG technology to find exact quotes and context.'}
+        </p>
+
+        <form onSubmit={handleSearch} className="relative max-w-2xl mx-auto group">
+          <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none text-gray-400 group-focus-within:text-blue-500 transition-colors">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+          </div>
           <input
             type="text"
-            className="flex-1 p-4 rounded-lg border border-gray-300 shadow-sm focus:ring-2 focus:ring-blue-500 outline-none text-black"
-            placeholder={mode === 'browse' ? "Search by keyword, date, or title..." : "Ask a question (e.g. 'What was decided about the water plant?')"}
+            className="w-full pl-12 pr-4 py-4 bg-white border border-gray-200 rounded-full shadow-sm hover:shadow-md focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500 transition-all text-lg"
+            placeholder={mode === 'browse' ? "Filter by keywords (e.g. 'cannabis', 'zoning')..." : "What happened with the water treatment plant?"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button 
-            type="submit"
-            className="bg-blue-600 text-white px-8 py-4 rounded-lg font-semibold hover:bg-blue-700 transition shadow-sm"
-          >
-            Search
-          </button>
         </form>
+      </div>
 
-        {/* Tabs */}
-        <div className="flex border-b border-gray-200 mb-6">
-          <button
-            onClick={() => setMode('browse')}
-            className={`pb-4 px-4 font-medium ${mode === 'browse' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500'}`}
-          >
-            Browse & Keyword Search
-          </button>
-          <button
-            onClick={() => setMode('semantic')}
-            className={`pb-4 px-4 font-medium ${mode === 'semantic' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500'}`}
-          >
-            AI Semantic Search
-          </button>
-        </div>
+      {/* Content Area */}
+      <div className="flex-1 max-w-6xl mx-auto w-full px-4 pb-12">
+        {error && (
+          <div className="bg-red-50 border border-red-100 text-red-600 p-4 rounded-xl mb-6 text-center text-sm">
+            {error}
+          </div>
+        )}
 
-        {/* Results */}
         {loading ? (
-          <div className="text-center py-12 text-gray-500 animate-pulse">Searching archives...</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[1,2,3,4,5,6].map(i => (
+              <div key={i} className="h-32 bg-gray-100 rounded-2xl animate-pulse"></div>
+            ))}
+          </div>
         ) : (
-          <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4">
             {mode === 'browse' ? (
-              // Browse Mode List
-              meetings.length > 0 ? meetings.map((m) => (
-                <div key={m.id} className="bg-white p-6 rounded-xl shadow-sm hover:shadow-md transition border border-gray-100 flex items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`px-2 py-1 rounded text-xs font-bold uppercase ${m.source === 'winkler' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'}`}>
-                        {m.source}
-                      </span>
-                      <span className="text-gray-400 text-sm">{m.date || 'Unknown Date'}</span>
+              // BROWSE GRID
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {meetings.map((m) => (
+                  <Link href={`/meeting/${m.id}`} key={m.id} className="block group">
+                    <div className="bg-white p-5 rounded-2xl border border-gray-100 gemini-card h-full flex flex-col">
+                      <div className="flex justify-between items-start mb-3">
+                        <span className={`px-2 py-1 rounded-md text-[10px] font-bold tracking-wider uppercase ${m.source === 'winkler' ? 'bg-blue-50 text-blue-700' : 'bg-green-50 text-green-700'}`}>
+                          {m.source}
+                        </span>
+                        <span className="text-gray-400 text-xs font-mono">{m.date}</span>
+                      </div>
+                      <h3 className="font-semibold text-gray-800 mb-1 group-hover:text-blue-600 transition-colors line-clamp-2">
+                        {m.title}
+                      </h3>
+                      <p className="text-xs text-gray-400 mt-auto truncate">{m.filename}</p>
                     </div>
-                    <a href={`/meeting/${m.id}`} className="hover:underline">
-                      <h3 className="text-lg font-semibold text-gray-800">{m.title}</h3>
-                    </a>
-                    <div className="text-sm text-gray-500 mt-1">{m.filename}</div>
-                  </div>
-                  <div className="flex gap-4 mt-2">
-                    <a 
-                      href={`/meeting/${m.id}`} 
-                      className="text-blue-600 hover:underline text-sm font-medium"
-                    >
-                      View Analysis &rarr;
-                    </a>
-                    <a 
-                      href={`http://localhost:8000/files/${m.source}_minutes/${m.filename}`} 
-                      target="_blank"
-                      className="text-gray-600 hover:underline text-sm font-medium flex items-center gap-1"
-                    >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
-                      Original Document
-                    </a>
-                  </div>
-                </div>
-              )) : <div className="text-center py-12 text-gray-400">No meetings found.</div>
+                  </Link>
+                ))}
+              </div>
             ) : (
-              // Semantic Mode List
-              ragResults.length > 0 ? ragResults.map((r, i) => (
-                <div key={i} className="bg-white p-6 rounded-xl shadow-sm border border-blue-50">
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="text-sm font-bold text-gray-400">{r.source} • Page {r.page} • {r.year}</span>
-                    <span className="text-xs bg-gray-100 px-2 py-1 rounded text-gray-600">Relevance: {r.score.toFixed(2)}</span>
+              // SEMANTIC LIST
+              <div className="space-y-4 max-w-3xl mx-auto">
+                {ragResults.map((r, i) => (
+                  <div key={i} className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition">
+                    <p className="text-gray-700 leading-relaxed mb-4 text-[15px] pl-4 border-l-4 border-indigo-100 italic">
+                      "...{r.text}..."
+                    </p>
+                    <div className="flex justify-between items-center pt-4 border-t border-gray-50">
+                      <div className="text-xs text-gray-500">
+                        <span className="font-semibold text-gray-900">{r.source}</span>
+                        <span className="mx-2">•</span>
+                        Relevance: <span className="text-green-600 font-mono">{r.score.toFixed(2)}</span>
+                      </div>
+                      <a 
+                        href={`http://localhost:8000/files/${r.source.includes('regular') ? 'stanley' : 'winkler'}_minutes/${r.source}`} 
+                        target="_blank"
+                        className="text-blue-600 hover:bg-blue-50 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
+                      >
+                        Open Source
+                      </a>
+                    </div>
                   </div>
-                  <p className="text-gray-700 leading-relaxed font-serif mb-3">"...{r.text}..."</p>
-                  <div className="flex gap-4">
-                     {/* For semantic results, source is filename */}
-                     <a 
-                      href={`http://localhost:8000/files/${r.source.includes('regular') ? 'stanley' : 'winkler'}_minutes/${r.source}`} 
-                      target="_blank"
-                      className="text-blue-600 hover:underline text-sm font-medium flex items-center gap-1"
-                    >
-                      Open Document
-                    </a>
-                  </div>
-                </div>
-              )) : <div className="text-center py-12 text-gray-400">No AI results found. Try a different question.</div>
+                ))}
+              </div>
+            )}
+            
+            {!loading && meetings.length === 0 && ragResults.length === 0 && !error && (
+              <div className="text-center py-20">
+                <div className="text-gray-300 text-6xl mb-4">📂</div>
+                <p className="text-gray-500">No documents found.</p>
+              </div>
             )}
           </div>
         )}

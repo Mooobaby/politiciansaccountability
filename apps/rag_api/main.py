@@ -176,7 +176,7 @@ def analyze_meeting(id: str):
             
     if not path:
         # Fallback to DB text if file missing (less accurate for layout)
-        return analyze_meeting_html(meeting['text_content'])
+        return analyze_meeting_html(meeting['full_text'])
         
     # Read file
     try:
@@ -229,12 +229,14 @@ def get_member_stats():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
+    # Join people and actions
     c.execute('''
-        SELECT person_name, count(*) as total_actions,
-        SUM(CASE WHEN vote_type="MOVED" THEN 1 ELSE 0 END) as moved,
-        SUM(CASE WHEN vote_type="SECONDED" THEN 1 ELSE 0 END) as seconded
-        FROM votes
-        GROUP BY person_name
+        SELECT p.name as person_name, count(a.id) as total_actions,
+        SUM(CASE WHEN a.action_type="MOVED" THEN 1 ELSE 0 END) as moved,
+        SUM(CASE WHEN a.action_type="SECONDED" THEN 1 ELSE 0 END) as seconded
+        FROM people p
+        LEFT JOIN actions a ON p.id = a.person_id
+        GROUP BY p.id
         ORDER BY total_actions DESC
     ''')
     rows = c.fetchall()
@@ -246,11 +248,15 @@ def get_member_timeline(name: str):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
+    # Resolve name to ID first? Or join on name.
+    # New schema uses people.name.
     c.execute('''
-        SELECT v.vote_type, v.topic, m.date, m.title, m.id as meeting_id
-        FROM votes v
-        JOIN meetings m ON v.meeting_id = m.id
-        WHERE v.person_name = ?
+        SELECT a.action_type as vote_type, ai.content as topic, m.date, m.title, m.id as meeting_id
+        FROM people p
+        JOIN actions a ON p.id = a.person_id
+        JOIN meetings m ON a.meeting_id = m.id
+        LEFT JOIN agenda_items ai ON a.item_id = ai.id
+        WHERE p.name = ?
         ORDER BY m.date DESC
     ''', (name,))
     rows = c.fetchall()
