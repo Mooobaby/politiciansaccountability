@@ -1,14 +1,15 @@
 # TODO
 
 ## High Priority
-- [ ] **Fix API Launch:** Resolve `ModuleNotFoundError` for `winkler_agent.apps.rag_api` when running uvicorn.
-- [ ] **Universal Ingestion:** Implement `ingest_universal.py` or modify shared logic to handle PDF, HTML, Text, and Images (OCR) via a unified interface.
-- [ ] **Verify Citations:** Ensure Stanley HTML chunks have correct metadata (Date/Title) since they lack page numbers.
+- [x] Fix API Launch path errors.
+- [x] Fix Qdrant lock contention.
+- [x] Update Winkler data to 2025.
+- [ ] **Verify OCR accuracy:** Check a few scanned PDFs from 2011 to ensure text quality.
 
 ## Frontend
-- [ ] Initialize Next.js 15 project in `apps/web`.
-- [ ] Create search UI with "Source" and "Date" filters.
+- [x] Next.js 15 UI with Semantic/Browse tabs.
+- [x] Document download links.
+- [ ] **Add "Year" and "Source" filters** to the UI sidebar.
 
-## Infrastructure
-- [ ] Create a consolidated `start_system.sh` script to run ingestion and API.
-- [ ] Setup log rotation for the agent.
+## Maintenance
+- [ ] Automated weekly re-ingest of new meetings.

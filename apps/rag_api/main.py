@@ -224,8 +224,42 @@ def chat_with_meeting(request: ChatRequest):
         "context": [h.payload.get("text") for h in results]
     }
 
+@app.get("/stats/members")
+def get_member_stats():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    c = conn.cursor()
+    c.execute('''
+        SELECT person_name, count(*) as total_actions,
+        SUM(CASE WHEN vote_type="MOVED" THEN 1 ELSE 0 END) as moved,
+        SUM(CASE WHEN vote_type="SECONDED" THEN 1 ELSE 0 END) as seconded
+        FROM votes
+        GROUP BY person_name
+        ORDER BY total_actions DESC
+    ''')
+    rows = c.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.get("/stats/member/{name}")
+def get_member_timeline(name: str):
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    c = conn.cursor()
+    c.execute('''
+        SELECT v.vote_type, v.topic, m.date, m.title, m.id as meeting_id
+        FROM votes v
+        JOIN meetings m ON v.meeting_id = m.id
+        WHERE v.person_name = ?
+        ORDER BY m.date DESC
+    ''', (name,))
+    rows = c.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
 @app.post("/search", response_model=List[SearchResult])
-def search(request: SearchRequest):    if not client or not model:
+def search(request: SearchRequest):
+    if not client or not model:
         raise HTTPException(status_code=500, detail="Search service not initialized")
 
     try:

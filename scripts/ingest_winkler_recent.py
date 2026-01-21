@@ -1,0 +1,160 @@
+import os
+import re
+import time
+from urllib.parse import urljoin
+from playwright.sync_api import sync_playwright
+from datetime import datetime
+from ingest_shared import (
+    process_text, 
+    setup_collection, 
+    get_qdrant_client, 
+    get_embedding_model,
+    DATA_DIR
+)
+
+# Configuration
+# "AllNetMeetings" Adapter for Winkler
+BASE_URL = "https://winkler.allnetmeetings.com/pubs/"
+START_URL = "https://winkler.allnetmeetings.com/pubs/minutes.aspx"
+TARGET_DIR = os.path.join(DATA_DIR, "raw_pdfs/winkler_minutes")
+
+# Ensure directory exists
+os.makedirs(TARGET_DIR, exist_ok=True)
+
+def winkler_recent_year_extractor(filename, text_sample):
+    # Filename format: YYYY_MM_DD_Title.html
+    match = re.search(r'^(\d{4})', filename)
+    if match:
+        return int(match.group(1))
+    return 0
+
+def clean_filename(date_str, title):
+    # Convert "December 22, 2025" to "2025_12_22"
+    try:
+        dt = datetime.strptime(date_str, "%B %d, %Y")
+        date_formatted = dt.strftime("%Y_%m_%d")
+    except ValueError:
+        # Fallback if date parse fails
+        date_formatted = re.sub(r'[^\w]', '_', date_str)
+    
+    safe_title = re.sub(r'[^\w\s-]', '', title).strip().lower()
+    safe_title = re.sub(r'[-\s]+', '_', safe_title)
+    
+    return f"{date_formatted}_{safe_title}.html"
+
+def main():
+    client = get_qdrant_client()
+    model = get_embedding_model()
+    setup_collection(client) 
+    
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context()
+        page = context.new_page()
+        
+        print(f"Navigating to {START_URL}")
+        page.goto(START_URL)
+        
+        # 1. Scraping Metadata Loop
+        all_meetings = []
+        
+        while True:
+            # Wait for grid to load
+            try:
+                page.wait_for_selector("table#GridView1", timeout=10000)
+            except:
+                print("Grid not found or timeout.")
+                break
+            
+            # Scrape rows
+            rows = page.query_selector_all("tr.footable-detail-show")
+            print(f"Found {len(rows)} meetings on this page.")
+            
+            for row in rows:
+                # Column 0: Link and Title
+                link_el = row.query_selector("td:nth-child(1) a")
+                # Column 1: Date
+                date_el = row.query_selector("td:nth-child(2)")
+                
+                if link_el and date_el:
+                    title = link_el.inner_text().strip()
+                    href = link_el.get_attribute("href")
+                    date_text = date_el.inner_text().strip()
+                    
+                    full_url = urljoin(BASE_URL, href)
+                    
+                    all_meetings.append({
+                        "title": title,
+                        "date": date_text,
+                        "url": full_url
+                    })
+            
+            # Pagination Logic
+            current_page_el = page.query_selector("#dlPager .aspNetDisabled")
+            if not current_page_el:
+                print("Could not determine current page. Stopping pagination.")
+                break
+                
+            current_page_num = int(current_page_el.inner_text())
+            print(f"Current Page: {current_page_num}")
+            
+            # Find link for current_page + 1
+            next_page_link = None
+            pager_links = page.query_selector_all("#dlPager a")
+            for pl in pager_links:
+                if pl.inner_text().strip() == str(current_page_num + 1):
+                    next_page_link = pl
+                    break
+            
+            if next_page_link:
+                print(f"Navigating to page {current_page_num + 1}...")
+                next_page_link.click()
+                page.wait_for_load_state("networkidle")
+                time.sleep(2) 
+            else:
+                print("No next page found. Pagination complete.")
+                break
+        
+        print(f"Total meetings found: {len(all_meetings)}")
+        
+        # 2. Processing Loop
+        for meeting in all_meetings:
+            filename = clean_filename(meeting["date"], meeting["title"])
+            local_path = os.path.join(TARGET_DIR, filename)
+            
+            text_content = ""
+            
+            if os.path.exists(local_path):
+                print(f"File {filename} exists. Loading from disk...")
+                try:
+                    with open(local_path, "r", encoding="utf-8") as f:
+                        text_content = f.read()
+                except Exception as e:
+                    print(f"Error reading {filename}: {e}")
+                    continue
+            else:
+                print(f"Scraping: {meeting['date']} - {meeting['title']}")
+                try:
+                    page.goto(meeting["url"])
+                    page.wait_for_selector("#form1", timeout=15000)
+                    
+                    content_el = page.query_selector("#main_Table")
+                    if not content_el:
+                        content_el = page.query_selector("body")
+                    
+                    text_content = content_el.inner_text()
+                    
+                    with open(local_path, "w", encoding="utf-8") as f:
+                        f.write(text_content)
+                except Exception as e:
+                    print(f"Error processing {meeting['url']}: {e}")
+                    continue
+
+            # Ingest with source="winkler"
+            if text_content:
+                process_text(text_content, filename, model, client, winkler_recent_year_extractor, source="winkler")
+
+        browser.close()
+
+if __name__ == "__main__":
+    main()

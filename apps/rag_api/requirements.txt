@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+pymupdf
+qdrant-client
+sentence-transformers
+pydantic
+python-multipart
+requests
+playwright
+beautifulsoup4

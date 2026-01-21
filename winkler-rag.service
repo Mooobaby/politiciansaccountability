@@ -1,0 +1,16 @@
+[Unit]
+Description=Winkler & Stanley RAG Search System
+After=network.target
+
+[Service]
+Type=simple
+# Using %h to refer to home directory dynamically if needed, 
+# but hardcoding the known path is safer for the agent environment.
+WorkingDirectory=/mnt/agent_workspace/workspace/test/ilovecanada/winkler_agent
+ExecStart=/bin/bash /mnt/agent_workspace/workspace/test/ilovecanada/winkler_agent/setup_and_run.sh
+Restart=on-failure
+# Ensure venv is in path
+Environment=PATH=/mnt/agent_workspace/workspace/test/ilovecanada/winkler_agent/venv/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

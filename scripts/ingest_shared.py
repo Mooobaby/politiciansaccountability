@@ -3,6 +3,7 @@ import requests
 import fitz  # pymupdf
 import re
 import uuid
+import sqlite3
 try:
     import pytesseract
     from PIL import Image
@@ -17,11 +18,13 @@ from sentence_transformers import SentenceTransformer
 # Shared Configuration
 DATA_DIR = os.path.join(os.path.dirname(__file__), "../data")
 QDRANT_PATH = os.path.join(os.path.dirname(__file__), "../qdrant/storage")
+DB_PATH = os.path.join(DATA_DIR, "minutes.db")
 COLLECTION_NAME = "winkler_minutes"
 MODEL_NAME = "all-MiniLM-L6-v2"
 
-# Ensure Qdrant Path Exists
+# Ensure Paths Exist
 os.makedirs(QDRANT_PATH, exist_ok=True)
+os.makedirs(DATA_DIR, exist_ok=True)
 
 def get_qdrant_client():
     return QdrantClient(path=QDRANT_PATH)
@@ -59,7 +62,7 @@ def download_file(url, target_dir, filename):
         print(f"Failed to download {url}: {e}")
         return None
 
-def process_file(file_path, model, client, year_extractor_func):
+def process_file(file_path, model, client, year_extractor_func, source="unknown"):
     """
     Universal dispatcher.
     """
@@ -67,33 +70,79 @@ def process_file(file_path, model, client, year_extractor_func):
     ext = os.path.splitext(filename)[1].lower()
     
     if ext == '.pdf':
-        process_pdf(file_path, filename, model, client, year_extractor_func)
+        process_pdf(file_path, filename, model, client, year_extractor_func, source)
     elif ext in ['.html', '.txt', '.md', '.htm']:
         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
             text = f.read()
-        process_text(text, filename, model, client, year_extractor_func)
+        process_text(text, filename, model, client, year_extractor_func, source)
     elif ext in ['.png', '.jpg', '.jpeg', '.tiff', '.bmp']:
-        process_image(file_path, filename, model, client, year_extractor_func)
+        process_image(file_path, filename, model, client, year_extractor_func, source)
     else:
         print(f"Unsupported file type: {ext} for {filename}")
 
-def process_pdf(pdf_path, filename, model, client, year_extractor_func):
+def _insert_to_sqlite(filename, text, year, source):
     """
-    Extracts text, chunks it, generates embeddings, and uploads to Qdrant.
-    year_extractor_func: function that takes (filename, text) and returns an int year.
+    Inserts structured metadata and full text into SQLite for fast keyword search.
+    """
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        
+        # Try extract date from filename YYYY_MM_DD
+        date_str = None
+        match = re.search(r'(\d{4})_(\d{2})_(\d{2})', filename)
+        if match:
+            date_str = f"{match.group(1)}-{match.group(2)}-{match.group(3)}"
+        
+        # Check if already exists to avoid duplicates (naive check by filename)
+        # Using filename as distinct key for now, though UUID is PK
+        c.execute("SELECT id FROM meetings WHERE filename = ?", (filename,))
+        existing = c.fetchone()
+        
+        if existing:
+            # Update
+            meeting_id = existing[0]
+            c.execute('''
+                UPDATE meetings SET source=?, title=?, date=?, year=?, text_content=? 
+                WHERE id=?
+            ''', (source, filename, date_str, year, text, meeting_id))
+            
+            # Update FTS
+            c.execute('DELETE FROM search_index WHERE meeting_id=?', (meeting_id,))
+            c.execute('INSERT INTO search_index (meeting_id, title, text_content) VALUES (?, ?, ?)', 
+                      (meeting_id, filename, text))
+        else:
+            # Insert
+            meeting_id = str(uuid.uuid4())
+            c.execute('''
+                INSERT INTO meetings (id, source, title, date, year, filename, text_content) 
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''', (meeting_id, source, filename, date_str, year, filename, text))
+            
+            c.execute('INSERT INTO search_index (meeting_id, title, text_content) VALUES (?, ?, ?)', 
+                      (meeting_id, filename, text))
+        
+        conn.commit()
+        conn.close()
+        print(f"Indexed {filename} in SQLite.")
+    except Exception as e:
+        print(f"SQLite Indexing Error for {filename}: {e}")
+
+def process_pdf(pdf_path, filename, model, client, year_extractor_func, source="unknown"):
+    """
+    Extracts text, chunks it, generates embeddings, uploads to Qdrant AND inserts into SQLite.
     """
     doc = fitz.open(pdf_path)
     points = []
+    full_text = []
     
     print(f"Processing PDF {filename}...")
     
     for page_num, page in enumerate(doc):
         text = page.get_text()
         
-        # If text is empty, try OCR (if tesseract available)
         if not text.strip() and pytesseract:
             try:
-                # Convert PDF page to image (pixmap)
                 pix = page.get_pixmap()
                 img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
                 text = pytesseract.image_to_string(img)
@@ -103,32 +152,43 @@ def process_pdf(pdf_path, filename, model, client, year_extractor_func):
 
         if not text.strip():
             continue
-            
+        
+        full_text.append(text)
         _chunk_and_add(points, text, filename, page_num + 1, year_extractor_func, model)
+
+    # Combine all text for SQLite
+    complete_text = "\n".join(full_text)
+    if complete_text:
+        year = year_extractor_func(filename, complete_text)
+        _insert_to_sqlite(filename, complete_text, year, source)
 
     if points:
         client.upsert(
             collection_name=COLLECTION_NAME,
             points=points
         )
-        print(f"Upserted {len(points)} chunks for {filename}")
+        print(f"Upserted {len(points)} chunks for {filename} to Qdrant")
 
-def process_text(raw_text, filename, model, client, year_extractor_func):
+def process_text(raw_text, filename, model, client, year_extractor_func, source="unknown"):
     """
     Ingests raw text directly.
     """
     points = []
     print(f"Processing text for {filename}...")
     _chunk_and_add(points, raw_text, filename, 1, year_extractor_func, model)
+    
+    # SQLite
+    year = year_extractor_func(filename, raw_text)
+    _insert_to_sqlite(filename, raw_text, year, source)
 
     if points:
         client.upsert(
             collection_name=COLLECTION_NAME,
             points=points
         )
-        print(f"Upserted {len(points)} chunks for {filename}")
+        print(f"Upserted {len(points)} chunks for {filename} to Qdrant")
 
-def process_image(image_path, filename, model, client, year_extractor_func):
+def process_image(image_path, filename, model, client, year_extractor_func, source="unknown"):
     if not pytesseract:
         print(f"Skipping {filename}: Tesseract/Pillow not installed.")
         return
@@ -137,7 +197,7 @@ def process_image(image_path, filename, model, client, year_extractor_func):
     try:
         text = pytesseract.image_to_string(Image.open(image_path))
         if text.strip():
-            process_text(text, filename, model, client, year_extractor_func)
+            process_text(text, filename, model, client, year_extractor_func, source)
         else:
             print(f"No text found in {filename}")
     except Exception as e:

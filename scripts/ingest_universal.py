@@ -23,6 +23,7 @@ def generic_year_extractor(filename, text_sample):
 def main():
     parser = argparse.ArgumentParser(description="Ingest files recursively from a directory.")
     parser.add_argument("source_dir", help="Directory to scan for files")
+    parser.add_argument("--source", default="universal", help="Source tag for the files (e.g. winkler, stanley)")
     args = parser.parse_args()
 
     source_path = os.path.abspath(args.source_dir)
@@ -34,7 +35,7 @@ def main():
     model = get_embedding_model()
     setup_collection(client)
 
-    print(f"Scanning {source_path}...")
+    print(f"Scanning {source_path} with source={args.source}...")
     
     count = 0
     for root, _, files in os.walk(source_path):
@@ -44,7 +45,7 @@ def main():
             if file.startswith('.'):
                 continue
                 
-            process_file(file_path, model, client, generic_year_extractor)
+            process_file(file_path, model, client, generic_year_extractor, source=args.source)
             count += 1
     
     print(f"Processed {count} files.")

@@ -126,38 +126,38 @@ def main():
             filename = clean_filename(meeting["date"], meeting["title"])
             local_path = os.path.join(TARGET_DIR, filename)
             
-            # Check if processed/exists - though we might want to re-process if we changed logic
-            # For now, let's process if file doesn't exist
+            text_content = ""
+            
             if os.path.exists(local_path):
-                print(f"Skipping {filename} (already exists)")
-                continue
-            
-            print(f"Processing: {meeting['date']} - {meeting['title']}")
-            
-            try:
-                page.goto(meeting["url"])
-                page.wait_for_selector("#form1", timeout=15000)
-                
-                # Extract text content
-                # Ideally, target the main content table or div to avoid navigation noise.
-                # Based on stanley_minute_sample.html, content is in #main_Table or .container
-                # Let's try to get #main_Table content first, else body.
-                
-                content_el = page.query_selector("#main_Table")
-                if not content_el:
-                    content_el = page.query_selector("body")
-                
-                text_content = content_el.inner_text()
-                
-                # Save raw text/html for provenance
-                with open(local_path, "w", encoding="utf-8") as f:
-                    f.write(text_content)
-                
-                # Ingest directly
-                process_text(text_content, filename, model, client, stanley_year_extractor)
-                
-            except Exception as e:
-                print(f"Error processing {meeting['url']}: {e}")
+                print(f"File {filename} exists. Loading from disk...")
+                try:
+                    with open(local_path, "r", encoding="utf-8") as f:
+                        text_content = f.read()
+                except Exception as e:
+                    print(f"Error reading {filename}: {e}")
+                    continue
+            else:
+                print(f"Scraping: {meeting['date']} - {meeting['title']}")
+                try:
+                    page.goto(meeting["url"])
+                    page.wait_for_selector("#form1", timeout=15000)
+                    
+                    content_el = page.query_selector("#main_Table")
+                    if not content_el:
+                        content_el = page.query_selector("body")
+                    
+                    text_content = content_el.inner_text()
+                    
+                    # Save raw text
+                    with open(local_path, "w", encoding="utf-8") as f:
+                        f.write(text_content)
+                except Exception as e:
+                    print(f"Error processing {meeting['url']}: {e}")
+                    continue
+
+            # Ingest (if we have content)
+            if text_content:
+                process_text(text_content, filename, model, client, stanley_year_extractor, source="stanley")
 
         browser.close()
 
