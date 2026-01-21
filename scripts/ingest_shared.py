@@ -130,11 +130,10 @@ def _insert_to_sqlite(filename, text, year, source):
 
 def process_pdf(pdf_path, filename, model, client, year_extractor_func, source="unknown"):
     """
-    Extracts text, chunks it, generates embeddings, uploads to Qdrant AND inserts into SQLite.
+    Extracts text, chunks it, generates embeddings, and uploads to Qdrant.
     """
     doc = fitz.open(pdf_path)
     points = []
-    full_text = []
     
     print(f"Processing PDF {filename}...")
     
@@ -153,14 +152,7 @@ def process_pdf(pdf_path, filename, model, client, year_extractor_func, source="
         if not text.strip():
             continue
         
-        full_text.append(text)
         _chunk_and_add(points, text, filename, page_num + 1, year_extractor_func, model)
-
-    # Combine all text for SQLite
-    complete_text = "\n".join(full_text)
-    if complete_text:
-        year = year_extractor_func(filename, complete_text)
-        _insert_to_sqlite(filename, complete_text, year, source)
 
     if points:
         client.upsert(
@@ -171,15 +163,11 @@ def process_pdf(pdf_path, filename, model, client, year_extractor_func, source="
 
 def process_text(raw_text, filename, model, client, year_extractor_func, source="unknown"):
     """
-    Ingests raw text directly.
+    Ingests raw text directly into Qdrant.
     """
     points = []
     print(f"Processing text for {filename}...")
     _chunk_and_add(points, raw_text, filename, 1, year_extractor_func, model)
-    
-    # SQLite
-    year = year_extractor_func(filename, raw_text)
-    _insert_to_sqlite(filename, raw_text, year, source)
 
     if points:
         client.upsert(
